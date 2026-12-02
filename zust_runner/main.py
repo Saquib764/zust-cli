@@ -43,6 +43,32 @@ RESTART_EXIT_CODE = 143
 PURGE_EXIT_CODE = 144
 
 
+def _inference_plan() -> tuple[bool, list[str]]:
+    """Read after-training inference from the live session, falling back to startup env."""
+    enabled = RUN_TEST_INFERENCE
+    argv = list(INFERENCE_ARGV)
+    if not API_BASE or not RUN_ID or not RUN_TOKEN:
+        return enabled, argv
+    try:
+        from zust_runner.runner_cache import fetch_session_once
+
+        with create_runner_client() as client:
+            poll = fetch_session_once(
+                client,
+                api_base=API_BASE,
+                run_id=RUN_ID,
+                headers=merge_runner_headers({"Authorization": f"Bearer {RUN_TOKEN}"}),
+            )
+    except Exception:
+        return enabled, argv
+    if not poll.live or not isinstance(poll.body, dict) or "run_test_inference" not in poll.body:
+        return enabled, argv
+    raw_argv = poll.body.get("inference_argv") or []
+    if not isinstance(raw_argv, list):
+        raw_argv = []
+    return bool(poll.body.get("run_test_inference")), [str(part) for part in raw_argv if str(part)]
+
+
 def _runner_generation() -> int:
     return int(os.environ.get("ZUST_RUNNER_GENERATION", "1") or "1")
 
@@ -717,11 +743,12 @@ def _execute(client: httpx.Client, outbound: RunOutbound, checkout: Path) -> int
         return training_code
 
     execution_status = "COMPLETED"
-    if RUN_TEST_INFERENCE and INFERENCE_ARGV:
+    run_test_inference, inference_argv_live = _inference_plan()
+    if run_test_inference and inference_argv_live:
         interrupted = _handle_control(outbound, phase="inference")
         if interrupted is not None:
             return interrupted
-        inference_argv = normalize_uv_argv(INFERENCE_ARGV, checkout=workdir)
+        inference_argv = normalize_uv_argv(inference_argv_live, checkout=workdir)
         inference_code = _run_argv(outbound, inference_argv, workdir)
         if _stopped_for_control(inference_code):
             return inference_code

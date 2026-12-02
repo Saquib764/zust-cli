@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -146,6 +147,9 @@ def _run_pending_action(client: httpx.Client, session: dict[str, Any]) -> None:
 def _child_env(session: dict[str, Any], generation: int) -> dict[str, str]:
     env = os.environ.copy()
     env["ZUST_RUNNER_GENERATION"] = str(generation)
+    env["ZUST_RUN_TEST_INFERENCE"] = "1" if session.get("run_test_inference") else "0"
+    env["ZUST_INFERENCE_ARGV"] = json.dumps(session.get("inference_argv") or [])
+    env["ZUST_TURN_OFF_WHEN_FINISHED"] = "1" if session.get("turn_off_when_finished") else "0"
     if generation > 1:
         env["ZUST_WARM_RESTART"] = "1"
     if session.get("skip_setup"):
@@ -220,6 +224,9 @@ def _wait_for_work(client: httpx.Client, *, after_generation: int) -> dict[str, 
             return session
         if session.get("pending_action"):
             return session
+        finished = str(session.get("execution_status") or "") in {"COMPLETED", "FAILED", "CANCELLED"}
+        if session.get("turn_off_when_finished") and finished:
+            raise SystemExit(0)
         now = time.monotonic()
         if now - last_snapshot >= 30.0:
             _post_idle_workspace_snapshot(client)
