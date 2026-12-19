@@ -45,14 +45,9 @@ class RunSyncCoordinator:
         self._config_rel = config_rel
         self._workspace_payload = workspace_payload
         self._log_dir: Path | None = None
+        self._lock = threading.RLock()
         if checkout is not None and config_rel:
-            self._log_dir = resolve_training_log_dir(
-                checkout,
-                config_rel,
-                repo_root=self._repo_root,
-            )
-
-        self._lock = threading.Lock()
+            self._refresh_log_dir()
         self._log_buffer: list[dict[str, str]] = []
         self._metrics_pending: list[dict[str, Any]] = []
         self._stop = threading.Event()
@@ -69,16 +64,19 @@ class RunSyncCoordinator:
             self._checkout = project_root
             if repo_root is not None:
                 self._repo_root = repo_root
-            self._log_dir = (
-                resolve_training_log_dir(
-                    project_root,
-                    self._config_rel,
-                    repo_root=self._repo_root,
-                )
-                if self._config_rel
-                else None
-            )
+            self._refresh_log_dir()
         self._ensure_metrics_thread()
+
+    def _refresh_log_dir(self) -> None:
+        if self._checkout is None or not self._config_rel:
+            return
+        resolved = resolve_training_log_dir(
+            self._checkout,
+            self._config_rel,
+            repo_root=self._repo_root,
+        )
+        with self._lock:
+            self._log_dir = resolved
 
     def _ensure_metrics_thread(self) -> None:
         if self._log_dir is None or self._stop.is_set() or self._pause_reader.is_set():
@@ -142,6 +140,7 @@ class RunSyncCoordinator:
 
     def flush_metrics_barrier(self) -> bool:
         """Drain TensorBoard scalars. A cancel or restart does not abandon the queue."""
+        self._refresh_log_dir()
         if self._log_dir is None:
             return True
         self._pause_reader.set()
@@ -189,10 +188,12 @@ class RunSyncCoordinator:
         return max(remote, local, 1)
 
     def _collect_metrics_into_pending(self) -> None:
-        if self._log_dir is None:
+        self._refresh_log_dir()
+        log_dir = self._log_dir
+        if log_dir is None:
             return
         with self._read_lock:
-            points, reset = read_new_scalars(self._log_dir, self._read_state, self._current_attempt())
+            points, reset = read_new_scalars(log_dir, self._read_state, self._current_attempt())
         if not points and not reset:
             return
         with self._lock:
@@ -229,6 +230,7 @@ class RunSyncCoordinator:
         return True
 
     def _log_has_unread(self) -> bool:
+        self._refresh_log_dir()
         if self._log_dir is None:
             return False
         with self._read_lock:

@@ -13,35 +13,82 @@ from zust_runner.event_tail import read_records, scalars_from_record
 _MAX_TAG_LEN = 200
 
 
+def _resolve_against(base: Path, raw: str) -> Path:
+    path = Path(raw)
+    return path.resolve() if path.is_absolute() else (base / path).resolve()
+
+
+def _is_within(path: Path, parent: Path) -> bool:
+    resolved = path.resolve()
+    parent_resolved = parent.resolve()
+    return resolved == parent_resolved or parent_resolved in resolved.parents
+
+
+def candidate_training_log_dirs(
+    project_root: Path,
+    config_rel: str,
+    *,
+    repo_root: Path | None = None,
+) -> list[Path]:
+    """Possible TensorBoard dirs: config-relative, then session_dir-relative."""
+    config_file = find_config_file(project_root, config_rel, repo_root=repo_root)
+    if config_file is None:
+        return []
+    raw = yaml.safe_load(config_file.read_text(encoding="utf-8")) or {}
+    if not isinstance(raw, dict):
+        return []
+    train = raw.get("train") or {}
+    if not isinstance(train, dict):
+        return []
+    log_dir_raw = train.get("log_dir")
+    if log_dir_raw is None or not str(log_dir_raw).strip():
+        return []
+    log_dir_text = str(log_dir_raw).strip()
+    anchors = [project_root.resolve()]
+    if repo_root is not None:
+        anchors.append(repo_root.resolve())
+
+    candidates: list[Path] = []
+    config_log_dir = _resolve_against(config_file.parent, log_dir_text)
+    if _path_within_any_anchor(config_log_dir, anchors):
+        candidates.append(config_log_dir)
+
+    session_raw = train.get("session_dir")
+    if session_raw is not None and str(session_raw).strip() and not Path(log_dir_text).is_absolute():
+        session_dir = _resolve_against(config_file.parent, str(session_raw).strip())
+        session_log_dir = (session_dir / Path(log_dir_text)).resolve()
+        if (
+            session_log_dir not in candidates
+            and not _is_within(config_log_dir, session_dir)
+            and _path_within_any_anchor(session_log_dir, anchors)
+        ):
+            candidates.append(session_log_dir)
+    return candidates
+
+
 def resolve_training_log_dir(
     project_root: Path,
     config_rel: str,
     *,
     repo_root: Path | None = None,
 ) -> Path | None:
-    config_file = find_config_file(project_root, config_rel, repo_root=repo_root)
-    if config_file is None:
+    candidates = candidate_training_log_dirs(
+        project_root,
+        config_rel,
+        repo_root=repo_root,
+    )
+    if not candidates:
         return None
-    raw = yaml.safe_load(config_file.read_text(encoding="utf-8")) or {}
-    if not isinstance(raw, dict):
-        return None
-    train = raw.get("train") or {}
-    if not isinstance(train, dict):
-        return None
-    log_dir_raw = train.get("log_dir")
-    if log_dir_raw is None or not str(log_dir_raw).strip():
-        return None
-    log_dir = Path(str(log_dir_raw).strip())
-    if not log_dir.is_absolute():
-        log_dir = (config_file.parent / log_dir).resolve()
-    else:
-        log_dir = log_dir.resolve()
-    anchors = [project_root.resolve()]
-    if repo_root is not None:
-        anchors.append(repo_root.resolve())
-    if not _path_within_any_anchor(log_dir, anchors):
-        return None
-    return log_dir
+    for candidate in candidates:
+        if iter_event_files(candidate):
+            return candidate
+    # Training often writes TensorBoard under session_dir even when log_dir is "tb".
+    if len(candidates) == 2:
+        return candidates[1]
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    return candidates[0]
 
 
 def event_relpath(log_dir: Path, path: Path) -> str | None:

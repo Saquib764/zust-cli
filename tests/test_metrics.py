@@ -56,6 +56,58 @@ def test_resolve_training_log_dir_disabled(tmp_path: Path) -> None:
     assert resolve_training_log_dir(checkout, "config.yaml") is None
 
 
+def test_resolve_training_log_dir_under_session_dir(tmp_path: Path) -> None:
+    checkout = tmp_path / "repo"
+    checkout.mkdir()
+    config = checkout / "config.yaml"
+    config.write_text(
+        yaml.dump({"train": {"session_dir": "training_session", "log_dir": "tb"}}),
+        encoding="utf-8",
+    )
+    resolved = resolve_training_log_dir(checkout, "config.yaml")
+    assert resolved == (checkout / "training_session/tb").resolve()
+
+
+def test_resolve_training_log_dir_prefers_existing_event_files(tmp_path: Path) -> None:
+    checkout = tmp_path / "repo"
+    checkout.mkdir()
+    config = checkout / "config.yaml"
+    config.write_text(
+        yaml.dump({"train": {"session_dir": "training_session", "log_dir": "tb"}}),
+        encoding="utf-8",
+    )
+    event_dir = checkout / "training_session" / "tb"
+    event_dir.mkdir(parents=True)
+    (event_dir / "events.out.tfevents.test").write_bytes(b"tb")
+    resolved = resolve_training_log_dir(checkout, "config.yaml")
+    assert resolved == event_dir.resolve()
+
+
+def test_resolve_training_log_dir_prefers_session_dir_before_events_exist(tmp_path: Path) -> None:
+    checkout = tmp_path / "repo"
+    checkout.mkdir()
+    config = checkout / "config.yaml"
+    config.write_text(
+        yaml.dump({"train": {"session_dir": "training_session", "log_dir": "tb"}}),
+        encoding="utf-8",
+    )
+    (checkout / "tb").mkdir()
+    resolved = resolve_training_log_dir(checkout, "config.yaml")
+    assert resolved == (checkout / "training_session/tb").resolve()
+
+
+def test_resolve_training_log_dir_keeps_session_prefixed_log_dir(tmp_path: Path) -> None:
+    checkout = tmp_path / "repo"
+    checkout.mkdir()
+    config = checkout / "config.yaml"
+    config.write_text(
+        yaml.dump({"train": {"session_dir": "training_session", "log_dir": "training_session/tb"}}),
+        encoding="utf-8",
+    )
+    resolved = resolve_training_log_dir(checkout, "config.yaml")
+    assert resolved == (checkout / "training_session/tb").resolve()
+
+
 def _event_bytes(step: int, value: float, tag: str = "train/loss") -> bytes:
     event = Event(wall_time=1_700_000_000.0, step=step)
     summary = event.summary.value.add()
