@@ -124,16 +124,3 @@ def read_new_scalars(
 
 def _marker(rel: str, end: int, dev: int, ino: int) -> dict[str, Any]:
     return {"_advance": True, "_file": rel, "_offset": end, "_dev": dev, "_ino": ino}
-
-
-def run_training_with_metrics(
-    client,
-    argv: list[str],
-    checkout: Path,
-    config_rel: str,
-    *,
-    run_argv,
-    coordinator=None,
-) -> int:
-    del client, config_rel
-    return run_argv(None, argv, checkout)

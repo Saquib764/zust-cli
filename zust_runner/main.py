@@ -13,17 +13,15 @@ import tempfile
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import httpx
 
-from typing import Any
-
-from zust_runner.http_client import create_runner_client, merge_runner_headers, with_transport_retries
 from zust_runner.config_paths import normalize_config_rel
-from zust_runner.metrics import run_training_with_metrics
+from zust_runner.http_client import create_runner_client, merge_runner_headers
 from zust_runner.outbound import RunOutbound
-from zust_runner.sync_coordinator import RunSyncCoordinator
 from zust_runner.runner_cache import EFFECTIVE_CONFIG_FILE, EFFECTIVE_ENV_FILE, fetch_cached_bytes, outbound_dir
+from zust_runner.sync_coordinator import RunSyncCoordinator
 
 API_BASE = os.environ.get("ZUST_API_BASE", "").rstrip("/")
 RUN_ID = os.environ.get("ZUST_RUN_ID", "")
@@ -371,9 +369,7 @@ def _image_torch_steps(argv: list[str], cwd: Path) -> tuple[list[list[str]], lis
         return [], argv
     prelude: list[list[str]] = []
     if not _venv_includes_system_site_packages(cwd):
-        prelude.append(
-            ["uv", "venv", "--python", sys.executable, "--system-site-packages", ".venv"]
-        )
+        prelude.append(["uv", "venv", "--python", sys.executable, "--system-site-packages", ".venv"])
     if argv[1] == "run":
         prelude.append(_with_uv_skip_image_torch_packages(["uv", "sync"]))
         return prelude, _with_uv_flag(argv, "--no-sync")
@@ -696,14 +692,7 @@ def _execute(client: httpx.Client, outbound: RunOutbound, checkout: Path) -> int
     if workdir != checkout:
         _emit_log(outbound, "stdout", f"Working directory: {_root_path()}")
     training_argv = normalize_uv_argv(TRAINING_ARGV, checkout=workdir)
-    training_code = run_training_with_metrics(
-        client,
-        training_argv,
-        workdir,
-        config_rel,
-        run_argv=lambda _client, argv, cwd: _run_argv(outbound, argv, cwd),
-        coordinator=_coordinator,
-    )
+    training_code = _run_argv(outbound, training_argv, workdir)
     if _stopped_for_control(training_code):
         return training_code
     if _coordinator is not None and not _coordinator.flush_metrics_barrier():

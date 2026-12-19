@@ -5,8 +5,9 @@ from __future__ import annotations
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from zust_runner.huggingface_push import run_huggingface_push
 from zust_runner.metrics import event_relpath, iter_event_files, read_new_scalars, resolve_training_log_dir
@@ -36,9 +37,7 @@ class RunSyncCoordinator:
         self._cache_dir = cache_dir
         self._cursor_path = cache_dir / "metrics-cursor.json"
         self._cursor = load(self._cursor_path)
-        self._read_state = {
-            key: dict(entry) for key, entry in self._cursor.get("files", {}).items()
-        }
+        self._read_state = {key: dict(entry) for key, entry in self._cursor.get("files", {}).items()}
         self._read_lock = threading.Lock()
         self._pause_reader = threading.Event()
         self._checkout = checkout
@@ -108,7 +107,10 @@ class RunSyncCoordinator:
     @property
     def cursor(self) -> dict[str, Any]:
         with self._lock:
-            return {"version": self._cursor.get("version"), "files": {k: dict(v) for k, v in self._cursor.get("files", {}).items()}}
+            return {
+                "version": self._cursor.get("version"),
+                "files": {k: dict(v) for k, v in self._cursor.get("files", {}).items()},
+            }
 
     def buffer_log(self, stream: str, line: str) -> None:
         with self._lock:
@@ -277,7 +279,7 @@ class RunSyncCoordinator:
                 pass
 
         try:
-            control, _metrics_accepted = self._outbound.post_sync(payload)
+            control = self._outbound.post_sync(payload)
         except Exception:
             if logs:
                 self._log_buffer = logs + self._log_buffer

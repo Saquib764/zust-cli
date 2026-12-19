@@ -17,7 +17,7 @@ def _is_retriable(exc: BaseException) -> bool:
 
 
 class RunOutbound:
-    """POST progress, logs, and metrics; persist failures under the run workspace."""
+    """POST sync and metrics; persist failed syncs under the run workspace."""
 
     def __init__(
         self,
@@ -42,7 +42,6 @@ class RunOutbound:
         self._runner_generation = runner_generation
         self._metrics_generation = runner_generation
         self._last_run_cancelled = False
-        self._metrics_pending_path = self._cache_dir / "metrics-pending.jsonl"
         self._pending_control = 0
         self._hf_action_lock = threading.Lock()
         self._huggingface_action: dict[str, Any] | None = None
@@ -56,8 +55,7 @@ class RunOutbound:
         return self._metrics_generation
 
     def note_metrics_generation(self, value: int) -> None:
-        if value > self._metrics_generation:
-            self._metrics_generation = value
+        self._metrics_generation = max(self._metrics_generation, value)
 
     def note_control(self, code: int) -> None:
         if code:
@@ -106,36 +104,28 @@ class RunOutbound:
                         break
             self._write_queue(remaining)
 
-    def post_sync(self, payload: dict[str, Any]) -> tuple[int, int]:
-        """Return (control_code, metrics_accepted)."""
+    def post_sync(self, payload: dict[str, Any]) -> int:
+        """Return the control code from the API."""
         self.flush()
         try:
             return self._send_sync(payload)
         except Exception as exc:
             if _is_retriable(exc):
                 self._enqueue({"type": "sync", "payload": payload})
-                return 0, 0
+                return 0
             raise
 
     def post_progress(self, **fields: Any) -> int:
         """Return 0 continue, 1 cancel, 2 warm restart, 3 purge workspace."""
-        control, _ = self.post_sync({"heartbeat": True, "progress": fields})
-        return control
+        return self.post_sync({"heartbeat": True, "progress": fields})
 
     def append_logs(self, entries: list[dict[str, str]]) -> None:
         if not entries:
             return
-        control, _ = self.post_sync({"heartbeat": False, "log_entries": entries})
-        if control:
-            return
+        self.post_sync({"heartbeat": False, "log_entries": entries})
 
     def append_log(self, stream: str, line: str) -> None:
         self.append_logs([{"stream": stream, "line": line}])
-
-    def post_workspace_snapshot(self, payload: dict[str, Any]) -> None:
-        if not payload.get("entries"):
-            return
-        self.post_sync({"heartbeat": False, "workspace": payload})
 
     def post_metrics(self, points: list[dict[str, Any]]) -> dict[str, Any]:
         """POST scalars on their own request. Logs stay on /sync."""
@@ -158,9 +148,8 @@ class RunOutbound:
         return with_transport_retries(_post)
 
     def _enqueue(self, record: dict[str, Any]) -> None:
-        with self._lock:
-            with self._queue_path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(record, separators=(",", ":")) + "\n")
+        with self._lock, self._queue_path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, separators=(",", ":")) + "\n")
 
     def _write_queue(self, lines: list[str]) -> None:
         if lines:
@@ -168,15 +157,8 @@ class RunOutbound:
         elif self._queue_path.exists():
             self._queue_path.unlink()
 
-    def _enqueue_metrics(self, points: list[dict[str, Any]]) -> None:
-        if not points:
-            return
-        with self._lock:
-            with self._metrics_pending_path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps({"points": points}, separators=(",", ":")) + "\n")
-
-    def _send_sync(self, payload: dict[str, Any]) -> tuple[int, int]:
-        def _post() -> tuple[int, int]:
+    def _send_sync(self, payload: dict[str, Any]) -> int:
+        def _post() -> int:
             response = self._client.post(
                 f"{self._api_base}/api/v1/internal/runs/{self._run_id}/sync",
                 headers=self._headers,
@@ -187,8 +169,7 @@ class RunOutbound:
             data = response.json()
             control = self._control_from_response(data)
             self.note_control(control)
-            metrics_accepted = int(data.get("metrics_accepted") or 0)
-            return control, metrics_accepted
+            return control
 
         return with_transport_retries(_post)
 
@@ -207,65 +188,10 @@ class RunOutbound:
             return 2
         return 0
 
-    def _send_progress(self, fields: dict[str, Any]) -> int:
-        def _post() -> int:
-            response = self._client.post(
-                f"{self._api_base}/api/v1/internal/runs/{self._run_id}/progress",
-                headers=self._headers,
-                json=fields,
-                timeout=60.0,
-            )
-            response.raise_for_status()
-            data = response.json()
-            return self._control_from_response(data)
-
-        return with_transport_retries(_post)
-
-    def _send_logs(self, payload: dict[str, Any]) -> None:
-        def _post() -> None:
-            self._client.post(
-                f"{self._api_base}/api/v1/internal/runs/{self._run_id}/logs",
-                headers=self._headers,
-                json=payload,
-                timeout=60.0,
-            ).raise_for_status()
-
-        with_transport_retries(_post)
-
-    def _send_metrics(self, payload: dict[str, Any]) -> None:
-        def _post() -> None:
-            self._client.post(
-                f"{self._api_base}/api/v1/internal/runs/{self._run_id}/metrics",
-                headers=self._headers,
-                json=payload,
-                timeout=60.0,
-            ).raise_for_status()
-
-        with_transport_retries(_post)
-
-    def _send_workspace_snapshot(self, payload: dict[str, Any]) -> None:
-        def _post() -> None:
-            self._client.post(
-                f"{self._api_base}/api/v1/internal/runs/{self._run_id}/workspace-snapshot",
-                headers=self._headers,
-                json=payload,
-                timeout=90.0,
-            ).raise_for_status()
-
-        with_transport_retries(_post)
-
     def _deliver(self, record: dict[str, Any]) -> None:
         kind = record.get("type")
         payload = record.get("payload") or {}
         if kind == "sync":
             self._send_sync(payload)
-        elif kind == "progress":
-            self._send_progress(payload)
-        elif kind == "logs":
-            self._send_logs(payload)
-        elif kind == "metrics":
-            self._send_metrics(payload)
-        elif kind == "workspace":
-            self._send_workspace_snapshot(payload)
-        else:
-            raise ValueError(f"Unknown outbound record type: {kind!r}")
+            return
+        raise ValueError(f"Unknown outbound record type: {kind!r}")

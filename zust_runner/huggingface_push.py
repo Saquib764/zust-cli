@@ -61,9 +61,7 @@ def _token(checkout: Path) -> str:
         found = _token_from_mapping(_parse_env_text(path.read_text(encoding="utf-8", errors="replace")))
         if found:
             return found
-    raise RuntimeError(
-        "Hugging Face token missing. Add HF_TOKEN to run env_content or the pod environment."
-    )
+    raise RuntimeError("Hugging Face token missing. Add HF_TOKEN to run env_content or the pod environment.")
 
 
 def run_huggingface_push(

@@ -21,6 +21,7 @@ def resolve_workspace_root() -> Path:
         return Path(override)
     return Path("/workspace/runs") / os.environ.get("ZUST_RUN_ID", "")
 
+
 SessionSource = Literal["live", "cache", "unavailable"]
 
 SESSION_FILE = "session.json"

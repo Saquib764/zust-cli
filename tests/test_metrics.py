@@ -3,7 +3,6 @@
 from pathlib import Path
 
 import yaml
-
 from tensorboard.compat.proto.event_pb2 import Event
 
 from zust_runner.config_paths import find_config_file, normalize_config_rel

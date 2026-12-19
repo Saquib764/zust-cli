@@ -10,15 +10,15 @@ from zust_runner.main import (
     StreamSplitter,
     _clone_commit,
     _github_remote_url,
-    _training_workdir,
-    scrub_github_credentials,
     _image_torch_steps,
+    _training_workdir,
     _validate_repo_relative_path,
     _with_uv_skip_image_torch_packages,
     _write_repo_dotenv,
     effective_setup_argv,
     normalize_uv_argv,
     resolve_workspace_root,
+    scrub_github_credentials,
 )
 
 
@@ -141,9 +141,7 @@ def test_ordinary_lines_keep_newlines():
 def test_image_torch_sync_skips_torch_install(monkeypatch, tmp_path):
     monkeypatch.setenv("ZUST_USE_IMAGE_TORCH", "1")
     prelude, argv = _image_torch_steps(["uv", "sync"], tmp_path)
-    assert prelude == [
-        ["uv", "venv", "--python", sys.executable, "--system-site-packages", ".venv"]
-    ]
+    assert prelude == [["uv", "venv", "--python", sys.executable, "--system-site-packages", ".venv"]]
     assert argv == _with_uv_skip_image_torch_packages(["uv", "sync"])
 
 
@@ -165,7 +163,7 @@ def test_image_torch_off_leaves_uv_commands_unchanged(monkeypatch, tmp_path):
 
 
 def test_normalize_uv_argv_wraps_python_when_pyproject_exists(tmp_path):
-    (tmp_path / "pyproject.toml").write_text("[project]\nname = \"demo\"\n")
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\n')
     argv = ["python", "-u", "train.py", "--config", "config.yaml"]
     assert normalize_uv_argv(argv, checkout=tmp_path) == [
         "uv",
@@ -179,7 +177,7 @@ def test_normalize_uv_argv_wraps_python_when_pyproject_exists(tmp_path):
 
 
 def test_normalize_uv_argv_leaves_uv_commands_unchanged(tmp_path):
-    (tmp_path / "pyproject.toml").write_text("[project]\nname = \"demo\"\n")
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\n')
     argv = ["uv", "run", "python", "train.py"]
     assert normalize_uv_argv(argv, checkout=tmp_path) == argv
 
@@ -187,7 +185,7 @@ def test_normalize_uv_argv_leaves_uv_commands_unchanged(tmp_path):
 def test_effective_setup_argv_defaults_to_uv_sync(tmp_path, monkeypatch):
     monkeypatch.setenv("ZUST_SETUP_ARGV", "[]")
     monkeypatch.delenv("ZUST_SKIP_SETUP", raising=False)
-    (tmp_path / "pyproject.toml").write_text("[project]\nname = \"demo\"\n")
+    (tmp_path / "pyproject.toml").write_text('[project]\nname = "demo"\n')
     assert effective_setup_argv(tmp_path) == ["uv", "sync"]
 
 

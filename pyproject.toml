@@ -20,7 +20,20 @@ include = ["zust_runner*"]
 [dependency-groups]
 dev = [
     "pytest>=8.4.2",
+    "ruff>=0.9.0",
 ]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+exclude = [".venv"]
+
+[tool.ruff.lint]
+ignore = ["B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S102", "RUF012"]
+"zust_runner/**/*.py" = ["BLE001", "S110"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

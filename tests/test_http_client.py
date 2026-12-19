@@ -1,7 +1,5 @@
 """Runner HTTP client helpers."""
 
-import os
-
 import httpx
 
 from zust_runner.http_client import is_retriable_api_error, merge_runner_headers

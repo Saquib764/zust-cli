@@ -94,9 +94,9 @@ class _Outbound:
         self.payloads: list[dict] = []
         self.completed: list[dict] = []
 
-    def post_sync(self, payload: dict) -> tuple[int, int]:
+    def post_sync(self, payload: dict) -> int:
         self.payloads.append(payload)
-        return 0, len(payload.get("metric_points") or [])
+        return 0
 
     def peek_huggingface_action(self) -> dict | None:
         return self.action
@@ -106,7 +106,9 @@ class _Outbound:
         self.action = None
 
 
-def test_sync_starts_huggingface_push_without_stopping_training(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_sync_starts_huggingface_push_without_stopping_training(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     action = {
         "type": "huggingface_push",
         "folder_path": "outputs/checkpoint",
@@ -131,7 +133,11 @@ def test_sync_starts_huggingface_push_without_stopping_training(tmp_path: Path, 
 
     assert calls == [action]
     assert outbound.completed == [action]
-    assert any("Uploading outputs/checkpoint" in entry["line"] for payload in outbound.payloads for entry in payload["log_entries"])
+    assert any(
+        "Uploading outputs/checkpoint" in entry["line"]
+        for payload in outbound.payloads
+        for entry in payload["log_entries"]
+    )
 
     coordinator.sync_now(heartbeat=True)
     assert calls == [action]

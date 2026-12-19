@@ -7,6 +7,7 @@ skipped so one corrupt event cannot pin the file.
 
 from __future__ import annotations
 
+import math
 import struct
 from pathlib import Path
 
@@ -139,6 +140,6 @@ def _tensor_scalar(tensor: object) -> float | None:
 
 
 def _finite(number: float) -> tuple[float, bool]:
-    if number != number or number in (float("inf"), float("-inf")):
+    if math.isnan(number) or number in (float("inf"), float("-inf")):
         return 0.0, True
     return number, False

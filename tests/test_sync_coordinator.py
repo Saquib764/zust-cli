@@ -11,12 +11,12 @@ class _FlakyOutbound:
         self.payloads: list[dict] = []
         self.failures_left = 1
 
-    def post_sync(self, payload: dict) -> tuple[int, int]:
+    def post_sync(self, payload: dict) -> int:
         if self.failures_left:
             self.failures_left -= 1
             raise RuntimeError("api down")
         self.payloads.append(payload)
-        return 0, len(payload.get("metric_points") or [])
+        return 0
 
     def post_metrics(self, points: list[dict]) -> dict:
         self.payloads.append({"metric_points": points})
